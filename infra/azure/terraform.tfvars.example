@@ -1,0 +1,8 @@
+project_name            = "rentdrive"
+location                = "westeurope"
+static_web_app_location = "westeurope"
+backend_image           = "ghcr.io/ibrahimerrr/rent-and-drive-backend:latest"
+entra_tenant_id         = "YOUR_ENTRA_TENANT_ID"
+entra_client_id         = "YOUR_ENTRA_CLIENT_ID"
+gcs_bucket_name         = "YOUR_GCP_PRIVATE_BUCKET"
+# Pass webhook_secret and gcp_sa_key_json via TF_VAR_* environment variables in CI/CD (never commit secrets!)

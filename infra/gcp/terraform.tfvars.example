@@ -1,0 +1,5 @@
+gcp_project_id    = "YOUR_GCP_PROJECT_ID"
+region            = "europe-west1"
+project_name      = "rentdrive"
+azure_backend_url = "https://placeholder.azurecontainerapps.io"
+# Pass webhook_secret via TF_VAR_webhook_secret in CI/CD (never commit secrets!)

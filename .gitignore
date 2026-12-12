@@ -21,6 +21,7 @@ venv/
 *.tfvars
 !*.tfvars.example
 .terraform.lock.hcl
+infra/gcp/function-source.zip
 
 # Keys & Secrets
 *.pem
