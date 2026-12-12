@@ -123,6 +123,31 @@ resource "google_project_iam_member" "function_run_invoker" {
   member  = "serviceAccount:${google_service_account.function_sa.email}"
 }
 
+# Explicit Cloud Build permissions for custom build service account (new GCP orgs disable default SA grants)
+resource "google_project_iam_member" "function_build_builder" {
+  project = var.gcp_project_id
+  role    = "roles/cloudbuild.builds.builder"
+  member  = "serviceAccount:${google_service_account.function_sa.email}"
+}
+
+resource "google_project_iam_member" "function_ar_writer" {
+  project = var.gcp_project_id
+  role    = "roles/artifactregistry.writer"
+  member  = "serviceAccount:${google_service_account.function_sa.email}"
+}
+
+resource "google_project_iam_member" "function_log_writer" {
+  project = var.gcp_project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.function_sa.email}"
+}
+
+resource "google_storage_bucket_iam_member" "function_source_reader" {
+  bucket = google_storage_bucket.function_source.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.function_sa.email}"
+}
+
 # Required for GCS to publish Eventarc notifications to Pub/Sub
 data "google_storage_project_service_account" "gcs_account" {
   depends_on = [google_project_service.apis]
@@ -141,8 +166,9 @@ resource "google_cloudfunctions2_function" "upload_document" {
   description = "Keyless ingress allowing Azure Backend to store documents in private GCS bucket"
 
   build_config {
-    runtime     = "python312"
-    entry_point = "upload_document"
+    runtime         = "python312"
+    entry_point     = "upload_document"
+    service_account = google_service_account.function_sa.id
     source {
       storage_source {
         bucket = google_storage_bucket.function_source.name
@@ -172,6 +198,10 @@ resource "google_cloudfunctions2_function" "upload_document" {
 
   depends_on = [
     google_storage_bucket_iam_member.function_docs_admin,
+    google_storage_bucket_iam_member.function_source_reader,
+    google_project_iam_member.function_build_builder,
+    google_project_iam_member.function_ar_writer,
+    google_project_iam_member.function_log_writer,
     google_secret_manager_secret_iam_member.function_secret_access,
     google_secret_manager_secret_version.webhook_secret_v1,
   ]
@@ -191,8 +221,9 @@ resource "google_cloudfunctions2_function" "verify_document" {
   description = "Verifies uploaded driver's license & selfie in private GCS bucket and notifies Azure backend"
 
   build_config {
-    runtime     = "python312"
-    entry_point = "verify_uploaded_document"
+    runtime         = "python312"
+    entry_point     = "verify_uploaded_document"
+    service_account = google_service_account.function_sa.id
     source {
       storage_source {
         bucket = google_storage_bucket.function_source.name
@@ -236,8 +267,12 @@ resource "google_cloudfunctions2_function" "verify_document" {
     google_project_iam_member.gcs_pubsub_publisher,
     google_project_iam_member.function_eventarc_receiver,
     google_project_iam_member.function_run_invoker,
+    google_project_iam_member.function_build_builder,
+    google_project_iam_member.function_ar_writer,
+    google_project_iam_member.function_log_writer,
     google_storage_bucket_iam_member.function_docs_admin,
     google_storage_bucket_iam_member.function_bucket_reader,
+    google_storage_bucket_iam_member.function_source_reader,
     google_storage_bucket_iam_member.eventarc_bucket_reader,
     google_secret_manager_secret_iam_member.function_secret_access,
     google_secret_manager_secret_version.webhook_secret_v1,
