@@ -1,6 +1,6 @@
 project_name            = "rentdrive"
-location                = "westeurope"
-static_web_app_location = "westeurope"
+location                = "swedencentral"
+static_web_app_location = "eastus2"
 backend_image           = "ghcr.io/ibrahimerrr/rent-and-drive-backend:latest"
 entra_tenant_id         = "YOUR_ENTRA_TENANT_ID"
 entra_client_id         = "YOUR_ENTRA_CLIENT_ID"
