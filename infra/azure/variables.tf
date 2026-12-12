@@ -37,11 +37,10 @@ variable "gcs_bucket_name" {
   default     = ""
 }
 
-variable "gcp_sa_key_json" {
-  description = "GCP uploader Service Account JSON key stored securely in Azure Key Vault"
+variable "gcp_upload_url" {
+  description = "Authenticated GCP Cloud Run Function URL for keyless private bucket uploads"
   type        = string
-  sensitive   = true
-  default     = "{}"
+  default     = ""
 }
 
 variable "webhook_secret" {

@@ -1,6 +1,5 @@
 from abc import ABC, abstractmethod
 import hashlib
-import json
 from pathlib import Path
 import re
 from typing import Optional
@@ -69,27 +68,28 @@ class LocalDiskStorage(DocumentStorage):
         return str(target)
 
 
-class GCSDocumentStorage(DocumentStorage):
-    """Uploads private verification documents to Google Cloud Storage (multi-cloud Azure -> GCP)."""
+class GCPProxyDocumentStorage(DocumentStorage):
+    """Uploads private verification documents to Google Cloud Storage via keyless cross-cloud ingress."""
 
-    def __init__(self, bucket_name: str, sa_key_json: str):
-        from google.cloud import storage
-        from google.oauth2 import service_account
-
-        if sa_key_json:
-            info = json.loads(sa_key_json)
-            creds = service_account.Credentials.from_service_account_info(info)
-            self._client = storage.Client(credentials=creds, project=info.get("project_id"))
-        else:
-            self._client = storage.Client()
-
-        self._bucket = self._client.bucket(bucket_name)
+    def __init__(self, upload_url: str, webhook_secret: str):
+        self._upload_url = upload_url
+        self._webhook_secret = webhook_secret
 
     def upload_document(self, object_path: str, content: bytes, content_type: str, metadata: dict[str, str]) -> str:
-        blob = self._bucket.blob(object_path)
-        blob.metadata = metadata
-        blob.upload_from_string(content, content_type=content_type)
-        return f"gs://{self._bucket.name}/{object_path}"
+        import httpx
+
+        response = httpx.post(
+            self._upload_url,
+            content=content,
+            headers={
+                "Content-Type": content_type,
+                "X-Object-Path": object_path,
+                "X-Webhook-Secret": self._webhook_secret,
+            },
+            timeout=30.0,
+        )
+        response.raise_for_status()
+        return response.json().get("uri", object_path)
 
 
 _storage_instance: Optional[DocumentStorage] = None
@@ -98,10 +98,10 @@ _storage_instance: Optional[DocumentStorage] = None
 def get_document_storage(settings: Settings) -> DocumentStorage:
     global _storage_instance
     if _storage_instance is None:
-        if settings.app_env == "cloud" and settings.gcs_bucket_name:
-            _storage_instance = GCSDocumentStorage(
-                bucket_name=settings.gcs_bucket_name,
-                sa_key_json=settings.gcp_sa_key_json,
+        if settings.app_env == "cloud" and settings.gcp_upload_url:
+            _storage_instance = GCPProxyDocumentStorage(
+                upload_url=settings.gcp_upload_url,
+                webhook_secret=settings.webhook_secret,
             )
         else:
             _storage_instance = LocalDiskStorage(settings.local_storage_dir)

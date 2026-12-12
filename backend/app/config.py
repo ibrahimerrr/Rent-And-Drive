@@ -27,7 +27,7 @@ class Settings(BaseSettings):
 
     # Google Cloud Storage (private bucket, used when app_env == "cloud")
     gcs_bucket_name: str = ""
-    gcp_sa_key_json: str = ""  # Injected via Azure Container Apps Key Vault secret reference
+    gcp_upload_url: str = ""  # Keyless GCP Cloud Run Function ingress writing to private GCS bucket
 
     # Shared secret between GCP Cloud Run Function and Azure Backend webhook
     webhook_secret: str = "local-dev-webhook-secret"

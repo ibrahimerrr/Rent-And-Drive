@@ -1,3 +1,5 @@
+data "google_project" "current" {}
+
 resource "random_string" "suffix" {
   length  = 6
   special = false
@@ -16,6 +18,7 @@ locals {
     "pubsub.googleapis.com",
     "iam.googleapis.com",
   ])
+  eventarc_service_agent = "service-${data.google_project.current.number}@gcp-sa-eventarc.iam.gserviceaccount.com"
 }
 
 resource "google_project_service" "apis" {
@@ -36,23 +39,6 @@ resource "google_storage_bucket" "documents" {
   depends_on = [google_project_service.apis]
 }
 
-# Dedicated Service Account used by Azure Backend (key stored in Azure Key Vault)
-resource "google_service_account" "azure_uploader" {
-  account_id   = "${var.project_name}-az-up-${random_string.suffix.result}"
-  display_name = "Rent & Drive Azure Backend GCS Uploader"
-  depends_on   = [google_project_service.apis]
-}
-
-resource "google_storage_bucket_iam_member" "azure_uploader_admin" {
-  bucket = google_storage_bucket.documents.name
-  role   = "roles/storage.objectAdmin"
-  member = "serviceAccount:${google_service_account.azure_uploader.email}"
-}
-
-resource "google_service_account_key" "azure_uploader_key" {
-  service_account_id = google_service_account.azure_uploader.name
-}
-
 # ---------------- Google Secret Manager ----------------
 resource "google_secret_manager_secret" "webhook_secret" {
   secret_id = "${var.project_name}-webhook-secret-${random_string.suffix.result}"
@@ -69,7 +55,7 @@ resource "google_secret_manager_secret_version" "webhook_secret_v1" {
   secret_data = var.webhook_secret
 }
 
-# ---------------- Event-Triggered Cloud Run Function (2nd Gen) ----------------
+# ---------------- Cloud Run Functions Source Archive ----------------
 resource "google_storage_bucket" "function_source" {
   name                        = "${var.project_name}-fnsrc-${random_string.suffix.result}"
   location                    = var.region
@@ -93,16 +79,30 @@ resource "google_storage_bucket_object" "function_zip" {
   source = data.archive_file.function_zip.output_path
 }
 
+# ---------------- Function Service Account & Least-Privilege IAM (Zero Static Keys!) ----------------
 resource "google_service_account" "function_sa" {
   account_id   = "${var.project_name}-fn-sa-${random_string.suffix.result}"
-  display_name = "Rent & Drive Document Verifier Function SA"
+  display_name = "Rent & Drive Document Functions SA"
   depends_on   = [google_project_service.apis]
 }
 
-resource "google_storage_bucket_iam_member" "function_read_docs" {
+resource "google_storage_bucket_iam_member" "function_docs_admin" {
   bucket = google_storage_bucket.documents.name
-  role   = "roles/storage.objectViewer"
+  role   = "roles/storage.objectAdmin"
   member = "serviceAccount:${google_service_account.function_sa.email}"
+}
+
+resource "google_storage_bucket_iam_member" "function_bucket_reader" {
+  bucket = google_storage_bucket.documents.name
+  role   = "roles/storage.legacyBucketReader"
+  member = "serviceAccount:${google_service_account.function_sa.email}"
+}
+
+resource "google_storage_bucket_iam_member" "eventarc_bucket_reader" {
+  bucket     = google_storage_bucket.documents.name
+  role       = "roles/storage.legacyBucketReader"
+  member     = "serviceAccount:${local.eventarc_service_agent}"
+  depends_on = [google_project_service.apis]
 }
 
 resource "google_secret_manager_secret_iam_member" "function_secret_access" {
@@ -134,6 +134,57 @@ resource "google_project_iam_member" "gcs_pubsub_publisher" {
   member  = "serviceAccount:${data.google_storage_project_service_account.gcs_account.email_address}"
 }
 
+# ---------------- Keyless Upload Ingress Function (Azure Backend -> Private GCS Bucket) ----------------
+resource "google_cloudfunctions2_function" "upload_document" {
+  name        = "${var.project_name}-upload-doc"
+  location    = var.region
+  description = "Keyless ingress allowing Azure Backend to store documents in private GCS bucket"
+
+  build_config {
+    runtime     = "python312"
+    entry_point = "upload_document"
+    source {
+      storage_source {
+        bucket = google_storage_bucket.function_source.name
+        object = google_storage_bucket_object.function_zip.name
+      }
+    }
+  }
+
+  service_config {
+    max_instance_count    = 3
+    min_instance_count    = 0
+    available_memory      = "256M"
+    timeout_seconds       = 60
+    service_account_email = google_service_account.function_sa.email
+
+    environment_variables = {
+      DOCUMENTS_BUCKET = google_storage_bucket.documents.name
+    }
+
+    secret_environment_variables {
+      key        = "WEBHOOK_SECRET"
+      project_id = var.gcp_project_id
+      secret     = google_secret_manager_secret.webhook_secret.secret_id
+      version    = "latest"
+    }
+  }
+
+  depends_on = [
+    google_storage_bucket_iam_member.function_docs_admin,
+    google_secret_manager_secret_iam_member.function_secret_access,
+    google_secret_manager_secret_version.webhook_secret_v1,
+  ]
+}
+
+resource "google_cloud_run_service_iam_member" "upload_invoker" {
+  location = google_cloudfunctions2_function.upload_document.location
+  service  = google_cloudfunctions2_function.upload_document.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+# ---------------- Event-Triggered Cloud Run Function (2nd Gen - GCS object.finalized) ----------------
 resource "google_cloudfunctions2_function" "verify_document" {
   name        = "${var.project_name}-verify-doc"
   location    = var.region
@@ -185,6 +236,9 @@ resource "google_cloudfunctions2_function" "verify_document" {
     google_project_iam_member.gcs_pubsub_publisher,
     google_project_iam_member.function_eventarc_receiver,
     google_project_iam_member.function_run_invoker,
+    google_storage_bucket_iam_member.function_docs_admin,
+    google_storage_bucket_iam_member.function_bucket_reader,
+    google_storage_bucket_iam_member.eventarc_bucket_reader,
     google_secret_manager_secret_iam_member.function_secret_access,
     google_secret_manager_secret_version.webhook_secret_v1,
   ]

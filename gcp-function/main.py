@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import hmac
 import logging
 import os
 import functions_framework
@@ -9,6 +10,42 @@ from processor import inspect_document_bytes, parse_object_path
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+@functions_framework.http
+def upload_document(request):
+    """Authenticated ingress helper allowing Azure Backend to write to the private GCS bucket
+    without requiring static GCP Service Account JSON keys (respects iam.disableServiceAccountKeyCreation).
+    Writing to the bucket then triggers verify_uploaded_document via Eventarc object.finalized.
+    """
+    if request.method != "POST":
+        return ("Method Not Allowed", 405)
+
+    expected_secret = os.environ.get("WEBHOOK_SECRET", "")
+    provided_secret = request.headers.get("X-Webhook-Secret", "")
+    if not expected_secret or not hmac.compare_digest(provided_secret, expected_secret):
+        return ("Unauthorized", 401)
+
+    object_path = request.headers.get("X-Object-Path", "").lstrip("/")
+    booking_id, doc_type = parse_object_path(object_path)
+    if not booking_id or not doc_type:
+        return ("Invalid X-Object-Path", 400)
+
+    bucket_name = os.environ.get("DOCUMENTS_BUCKET", "")
+    if not bucket_name:
+        return ("Server misconfigured", 500)
+
+    content = request.get_data()
+    if not content:
+        return ("Empty payload", 400)
+
+    content_type = request.headers.get("Content-Type", "application/octet-stream")
+    client = storage.Client()
+    blob = client.bucket(bucket_name).blob(object_path)
+    blob.upload_from_string(content, content_type=content_type)
+
+    logger.info("Stored gs://%s/%s (%d bytes)", bucket_name, object_path, len(content))
+    return ({"status": "stored", "uri": f"gs://{bucket_name}/{object_path}"}, 201)
 
 
 @functions_framework.cloud_event

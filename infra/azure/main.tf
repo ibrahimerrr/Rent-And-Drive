@@ -93,13 +93,6 @@ resource "azurerm_key_vault_secret" "webhook_secret" {
   depends_on   = [azurerm_role_assignment.deployer_kv_officer]
 }
 
-resource "azurerm_key_vault_secret" "gcp_sa_key" {
-  name         = "gcp-sa-key-json"
-  value        = var.gcp_sa_key_json
-  key_vault_id = azurerm_key_vault.main.id
-  depends_on   = [azurerm_role_assignment.deployer_kv_officer]
-}
-
 # ---------------- Azure Static Web Apps (Frontend - Free Tier) ----------------
 resource "azurerm_static_web_app" "frontend" {
   name                = "${var.project_name}-web-${random_string.suffix.result}"
@@ -145,12 +138,6 @@ resource "azurerm_container_app" "backend" {
   secret {
     name                = "webhook-secret"
     key_vault_secret_id = azurerm_key_vault_secret.webhook_secret.versionless_id
-    identity            = azurerm_user_assigned_identity.backend.id
-  }
-
-  secret {
-    name                = "gcp-sa-key-json"
-    key_vault_secret_id = azurerm_key_vault_secret.gcp_sa_key.versionless_id
     identity            = azurerm_user_assigned_identity.backend.id
   }
 
@@ -214,8 +201,8 @@ resource "azurerm_container_app" "backend" {
         value = var.gcs_bucket_name
       }
       env {
-        name        = "GCP_SA_KEY_JSON"
-        secret_name = "gcp-sa-key-json"
+        name  = "GCP_UPLOAD_URL"
+        value = var.gcp_upload_url
       }
       env {
         name        = "WEBHOOK_SECRET"
@@ -228,6 +215,5 @@ resource "azurerm_container_app" "backend" {
     azurerm_role_assignment.backend_kv_user,
     azurerm_key_vault_secret.cosmos_key,
     azurerm_key_vault_secret.webhook_secret,
-    azurerm_key_vault_secret.gcp_sa_key,
   ]
 }

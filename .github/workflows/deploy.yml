@@ -69,7 +69,7 @@ jobs:
           terraform_version: "1.9.8"
           terraform_wrapper: false
 
-      # 1. Provision GCP Private Bucket, Secret Manager & Cloud Run Function
+      # 1. Provision GCP Private Bucket, Secret Manager & Cloud Run Functions
       - name: Terraform Apply (GCP - Step 1)
         id: gcp_apply
         working-directory: infra/gcp
@@ -81,8 +81,9 @@ jobs:
           terraform init -backend-config="bucket=${{ vars.GCP_TF_STATE_BUCKET }}" -backend-config="prefix=rentdrive/gcp"
           terraform apply -auto-approve -no-color
           BUCKET_NAME=$(terraform output -raw documents_bucket_name)
+          UPLOAD_URL=$(terraform output -raw upload_function_url)
           echo "bucket_name=$BUCKET_NAME" >> "$GITHUB_OUTPUT"
-          terraform output -raw azure_uploader_sa_key_json > /tmp/gcp_sa_key.json
+          echo "upload_url=$UPLOAD_URL" >> "$GITHUB_OUTPUT"
 
       # 2. Provision Azure Key Vault, Cosmos DB, Container App & Static Web App
       - name: Terraform Apply (Azure)
@@ -99,10 +100,9 @@ jobs:
           TF_VAR_entra_tenant_id: ${{ vars.ENTRA_TENANT_ID }}
           TF_VAR_entra_client_id: ${{ vars.ENTRA_CLIENT_ID }}
           TF_VAR_gcs_bucket_name: ${{ steps.gcp_apply.outputs.bucket_name }}
+          TF_VAR_gcp_upload_url: ${{ steps.gcp_apply.outputs.upload_url }}
           TF_VAR_webhook_secret: ${{ secrets.WEBHOOK_SECRET }}
         run: |
-          export TF_VAR_gcp_sa_key_json=$(cat /tmp/gcp_sa_key.json)
-          rm -f /tmp/gcp_sa_key.json
           terraform init \
             -backend-config="resource_group_name=${{ vars.AZURE_TF_STATE_RG }}" \
             -backend-config="storage_account_name=${{ vars.AZURE_TF_STATE_SA }}" \
