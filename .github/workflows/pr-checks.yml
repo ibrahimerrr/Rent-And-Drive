@@ -93,6 +93,8 @@ jobs:
           ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          TF_VAR_location: ${{ vars.AZURE_LOCATION }}
+          TF_VAR_static_web_app_location: ${{ vars.AZURE_SWA_LOCATION }}
           TF_VAR_backend_image: ghcr.io/${{ github.repository_owner }}/rent-and-drive-backend:latest
           TF_VAR_entra_tenant_id: ${{ vars.ENTRA_TENANT_ID }}
           TF_VAR_entra_client_id: ${{ vars.ENTRA_CLIENT_ID }}
