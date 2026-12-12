@@ -22,8 +22,8 @@ class Settings(BaseSettings):
     cosmos_container_name: str = "bookings"
 
     # Local SQLite path (used when app_env == "local")
-    local_db_path: str = "backend/local_data/drivebook.db"
-    local_storage_dir: str = "backend/local_data/uploads"
+    local_db_path: str = "local_data/drivebook.db"
+    local_storage_dir: str = "local_data/uploads"
 
     # Google Cloud Storage (private bucket, used when app_env == "cloud")
     gcs_bucket_name: str = ""

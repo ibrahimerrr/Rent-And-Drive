@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rent &amp; Drive — Multi-Cloud Car Rental</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="config.js"></script>
+  <!-- Microsoft Authentication Library (MSAL.js) for Entra ID sign-in -->
+  <script src="https://alcdn.msauth.net/browser/2.39.0/js/msal-browser.min.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">🚗</span>
+        <div>
+          <span class="brand-title">Rent &amp; Drive</span>
+          <span class="brand-badge">Azure + GCP Multi-Cloud</span>
+        </div>
+      </div>
+
+      <div class="auth-area" id="authArea">
+        <span id="userPill" class="user-pill hidden"></span>
+        <button id="entraLoginBtn" class="btn btn-primary" type="button">
+          Sign in with Microsoft
+        </button>
+        <button id="demoLoginBtn" class="btn btn-secondary hidden" type="button">
+          Local Demo Sign-In
+        </button>
+        <button id="logoutBtn" class="btn btn-ghost hidden" type="button">
+          Sign Out
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <section class="hero">
+      <h1>Book your car in minutes. Verify securely across clouds.</h1>
+      <p class="hero-sub">
+        Pick a car and dates, then upload your <strong>driver's license</strong> and <strong>selfie</strong>.
+        Documents are stored privately in Google Cloud Storage and automatically verified by an event-triggered
+        GCP Cloud Run Function that confirms your booking on Azure.
+      </p>
+      <div class="steps-bar" aria-label="Booking workflow">
+        <div class="step-chip"><span>1</span> Sign in (Entra ID)</div>
+        <div class="step-chip"><span>2</span> Pick Car &amp; Dates (Azure)</div>
+        <div class="step-chip"><span>3</span> Upload License &amp; Selfie (GCP)</div>
+        <div class="step-chip"><span>4</span> Auto-Confirmed</div>
+      </div>
+    </section>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <section class="layout-grid">
+      <!-- Left: Car Catalog -->
+      <div>
+        <div class="section-header">
+          <h2>Available Fleet</h2>
+          <span class="muted" id="envStatus">Checking API...</span>
+        </div>
+        <div id="carGrid" class="car-grid"></div>
+      </div>
+
+      <!-- Right: Booking Form -->
+      <aside class="card booking-panel" aria-labelledby="bookingPanelTitle">
+        <h2 id="bookingPanelTitle">Reserve Your Car</h2>
+        <div id="selectedCarSummary" class="selected-car-box">
+          Select a car from the fleet to begin.
+        </div>
+
+        <form id="bookingForm" class="booking-form">
+          <div class="form-row">
+            <label for="startDate">Pickup Date</label>
+            <input type="date" id="startDate" name="startDate" required />
+          </div>
+          <div class="form-row">
+            <label for="endDate">Return Date</label>
+            <input type="date" id="endDate" name="endDate" required />
+          </div>
+
+          <div id="availabilityBox" class="availability-box hidden"></div>
+
+          <div class="form-row">
+            <label for="bookingNotes">Notes (optional)</label>
+            <input
+              type="text"
+              id="bookingNotes"
+              name="bookingNotes"
+              maxlength="200"
+              placeholder="e.g. Airport terminal pickup, child seat..."
+            />
+          </div>
+
+          <button type="submit" id="bookBtn" class="btn btn-primary btn-full" disabled>
+            Create Booking
+          </button>
+          <p class="form-hint" id="authHint">
+            Sign in to create a booking and upload verification documents.
+          </p>
+        </form>
+      </aside>
+    </section>
+
+    <!-- User Bookings & Verification Upload -->
+    <section class="bookings-section">
+      <div class="section-header">
+        <h2>My Bookings &amp; Document Verification</h2>
+        <button id="refreshBookingsBtn" class="btn btn-ghost hidden" type="button">
+          Refresh Status
+        </button>
+      </div>
+      <div id="bookingsContainer" class="bookings-list">
+        <div class="empty-state">Sign in to view your bookings and upload verification photos.</div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <span>Rent &amp; Drive — Cloud Computing Term Project</span>
+      <span>Azure Static Web Apps • Azure Container Apps • Cosmos DB • Key Vault • GCP Storage &amp; Cloud Run Functions • GA4</span>
+    </div>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

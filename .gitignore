@@ -10,7 +10,7 @@ venv/
 .env
 .env.*
 !.env.example
-backend/local_data/
+**/local_data/
 *.db
 *.sqlite3
 
