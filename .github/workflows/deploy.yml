@@ -1,0 +1,159 @@
+name: Deploy Multi-Cloud (Azure + GCP)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  packages: write
+
+jobs:
+  build-backend-image:
+    name: Build & Push Backend Docker Image (GHCR)
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.DEPLOY_ENABLED == 'true' }}
+    outputs:
+      image_uri: ${{ steps.meta.outputs.image_uri }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute lowercase image URI
+        id: meta
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "image_uri=ghcr.io/${OWNER_LOWER}/rent-and-drive-backend:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          echo "image_latest=ghcr.io/${OWNER_LOWER}/rent-and-drive-backend:latest" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image_uri }}
+            ${{ steps.meta.outputs.image_latest }}
+
+  deploy-infrastructure-and-app:
+    name: Terraform Apply (GCP & Azure) + Deploy Frontend
+    needs: build-backend-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud via OIDC
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_TERRAFORM_SA }}
+
+      - name: Authenticate to Azure via OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      # 1. Provision GCP Private Bucket, Secret Manager & Cloud Run Function
+      - name: Terraform Apply (GCP - Step 1)
+        id: gcp_apply
+        working-directory: infra/gcp
+        env:
+          TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID }}
+          TF_VAR_region: ${{ vars.GCP_REGION }}
+          TF_VAR_webhook_secret: ${{ secrets.WEBHOOK_SECRET }}
+        run: |
+          terraform init -backend-config="bucket=${{ vars.GCP_TF_STATE_BUCKET }}" -backend-config="prefix=rentdrive/gcp"
+          terraform apply -auto-approve -no-color
+          BUCKET_NAME=$(terraform output -raw documents_bucket_name)
+          echo "bucket_name=$BUCKET_NAME" >> "$GITHUB_OUTPUT"
+          terraform output -raw azure_uploader_sa_key_json > /tmp/gcp_sa_key.json
+
+      # 2. Provision Azure Key Vault, Cosmos DB, Container App & Static Web App
+      - name: Terraform Apply (Azure)
+        id: azure_apply
+        working-directory: infra/azure
+        env:
+          ARM_USE_OIDC: "true"
+          ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          TF_VAR_location: ${{ vars.AZURE_LOCATION }}
+          TF_VAR_static_web_app_location: ${{ vars.AZURE_SWA_LOCATION }}
+          TF_VAR_backend_image: ${{ needs.build-backend-image.outputs.image_uri }}
+          TF_VAR_entra_tenant_id: ${{ vars.ENTRA_TENANT_ID }}
+          TF_VAR_entra_client_id: ${{ vars.ENTRA_CLIENT_ID }}
+          TF_VAR_gcs_bucket_name: ${{ steps.gcp_apply.outputs.bucket_name }}
+          TF_VAR_webhook_secret: ${{ secrets.WEBHOOK_SECRET }}
+        run: |
+          export TF_VAR_gcp_sa_key_json=$(cat /tmp/gcp_sa_key.json)
+          rm -f /tmp/gcp_sa_key.json
+          terraform init \
+            -backend-config="resource_group_name=${{ vars.AZURE_TF_STATE_RG }}" \
+            -backend-config="storage_account_name=${{ vars.AZURE_TF_STATE_SA }}" \
+            -backend-config="container_name=${{ vars.AZURE_TF_STATE_CONTAINER }}" \
+            -backend-config="key=rentdrive-azure.tfstate" \
+            -backend-config="use_oidc=true"
+          terraform apply -auto-approve -no-color
+          BACKEND_URL=$(terraform output -raw backend_url)
+          FRONTEND_URL=$(terraform output -raw frontend_url)
+          SWA_TOKEN=$(terraform output -raw static_web_app_api_key)
+          echo "::add-mask::$SWA_TOKEN"
+          echo "backend_url=$BACKEND_URL" >> "$GITHUB_OUTPUT"
+          echo "frontend_url=$FRONTEND_URL" >> "$GITHUB_OUTPUT"
+          echo "swa_token=$SWA_TOKEN" >> "$GITHUB_OUTPUT"
+
+      # 3. Wire GCP Cloud Run Function to the live Azure Backend URL
+      - name: Wire GCP Function to Azure Backend URL
+        working-directory: infra/gcp
+        env:
+          TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID }}
+          TF_VAR_region: ${{ vars.GCP_REGION }}
+          TF_VAR_azure_backend_url: ${{ steps.azure_apply.outputs.backend_url }}
+          TF_VAR_webhook_secret: ${{ secrets.WEBHOOK_SECRET }}
+        run: |
+          terraform apply -auto-approve -no-color
+
+      # 4. Generate public frontend config.js & deploy to Azure Static Web Apps
+      - name: Generate frontend config.js
+        run: |
+          cat <<EOF > frontend/config.js
+          window.RENT_AND_DRIVE_CONFIG = {
+            apiBaseUrl: "${{ steps.azure_apply.outputs.backend_url }}",
+            entraClientId: "${{ vars.ENTRA_CLIENT_ID }}",
+            entraTenantId: "${{ vars.ENTRA_TENANT_ID }}",
+            ga4MeasurementId: "${{ vars.GA4_MEASUREMENT_ID }}",
+            environment: "cloud"
+          };
+          EOF
+
+      - name: Deploy Frontend to Azure Static Web Apps
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.azure_apply.outputs.swa_token }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: "upload"
+          app_location: "frontend"
+          skip_app_build: true
+
+      - name: Deployment Summary
+        run: |
+          echo "### Rent & Drive Deployed Successfully" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Frontend (Azure Static Web Apps):** ${{ steps.azure_apply.outputs.frontend_url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Backend API (Azure Container Apps):** ${{ steps.azure_apply.outputs.backend_url }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Private Storage (GCP Cloud Storage):** \`${{ steps.gcp_apply.outputs.bucket_name }}\`" >> "$GITHUB_STEP_SUMMARY"

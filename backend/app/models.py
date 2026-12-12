@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date
 from enum import Enum
 from typing import Optional
 from pydantic import BaseModel, Field, model_validator
