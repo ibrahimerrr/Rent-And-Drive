@@ -2,7 +2,7 @@
 
 **Rent & Drive** is a lightweight, end-to-end car rental booking web application built on a **multi-cloud architecture spanning Microsoft Azure and Google Cloud Platform (GCP)**. Users sign in with **Microsoft Entra ID**, browse available cars, check date-overlap availability, create a multi-day booking, and upload their **driver's license** and **selfie** for automated cross-cloud verification.
 
-- **Demo Video (max 10 min):** `[INSERT_YOUTUBE_UNLISTED_OR_DRIVE_LINK_HERE]`
+- **Demo Video:** https://www.youtube.com/watch?v=rIr1B4GhGkM
 - **Repository:** https://github.com/ibrahimerrr/Rent-And-Drive
 
 ---
@@ -64,9 +64,9 @@ flowchart LR
 
 1. User authenticates via **Microsoft Entra ID** and creates a car booking on **Azure** (`status = PENDING_VERIFICATION`).
 2. User uploads their **driver's license** and **selfie** through the **Azure Container Apps** API.
-3. The Azure backend retrieves its GCP uploader service account credentials from **Azure Key Vault** (via Managed Identity) and writes both files into the private **Google Cloud Storage** bucket (`bookings/<booking_id>/<doc_type>_...`).
-4. Each upload automatically triggers the **GCP Cloud Run Function (2nd Gen)** via Eventarc (`google.cloud.storage.object.v1.finalized`).
-5. The function downloads the private object, validates its magic bytes/size/SHA-256 hash, reads `WEBHOOK_SECRET` from **Google Secret Manager**, and sends a signed webhook request back to the **Azure Container Apps** API (`/api/webhooks/document-processed`).
+3. The Azure backend retrieves the shared webhook secret from **Azure Key Vault** (via User-Assigned Managed Identity) and forwards both files to the keyless GCP upload ingress (`rentdrive-upload-doc`), which writes them into the private **Google Cloud Storage** bucket (`bookings/<booking_id>/<doc_type>_...`) without any static GCP Service Account JSON keys.
+4. Each upload automatically triggers the **GCP Cloud Run Function (2nd Gen)** (`rentdrive-verify-doc`) via Eventarc (`google.cloud.storage.object.v1.finalized`).
+5. The function downloads the private object, validates its magic bytes/size/SHA-256 hash, reads `WEBHOOK_SECRET` from **Google Secret Manager**, and sends an authenticated webhook request back to the **Azure Container Apps** API (`/api/webhooks/document-processed`).
 6. Once both `driver_license` and `selfie` are verified, the Azure backend automatically updates the booking in **Azure Cosmos DB** to `CONFIRMED`.
 
 ---
@@ -77,7 +77,7 @@ All application cloud resources are provisioned via Terraform (`infra/azure` and
 
 | Resource | Provider | Justification |
 | :--- | :--- | :--- |
-| **Budget Alerts (\$5 limit)** | Azure & GCP | Account-level billing safeguards created before any infrastructure is provisioned, as required by cost-control guidelines. |
+| **Budget Alerts (\$5 limit)** | Azure & GCP | Account-level billing safeguards created before provisioning any infrastructure. |
 | **Terraform Remote State Storage** | Azure Blob Container & GCS Bucket | Classic IaC chicken-and-egg prerequisite: remote state backends must exist before `terraform init` can store state files. |
 | **GitHub Actions OIDC Trust** | Azure Federated Credential & GCP Workload Identity Federation | Enables passwordless CI/CD authentication from GitHub Actions without storing static cloud keys in GitHub Secrets. |
 | **Entra ID App Registration** | Microsoft Entra ID | Identity tenant configuration (SPA redirect URI for `localhost` and Azure Static Web App) managed outside the application resource group. |
@@ -147,9 +147,14 @@ All chosen services use free tiers or scale-to-zero serverless pricing (no VMs, 
 | **Total Estimated Cost** | | **~ \$0.00 – \$0.05** *(well under \$30 limit)* |
 
 ### Actual Cost Screenshots
-*(To be added after cloud deployment and teardown)*
-- Azure Cost Management screenshot: `docs/costs/azure-cost.png`
-- Google Cloud Billing screenshot: `docs/costs/gcp-cost.png`
+
+- **Microsoft Azure Actual Cost:** `< $0.01` (`$0.18` monthly forecast across `rentdrive-rg` and `rentdrive-tfstate-rg`)
+
+![Azure Actual Cost](docs/costs/azure-cost.png)
+
+- **Google Cloud Actual Cost:** `TRY 0.00` (`$0.00` — `TRY 0.03` Cloud Run Functions usage fully covered by Free Tier savings)
+
+![Google Cloud Actual Cost](docs/costs/gcp-cost.png)
 
 ---
 
